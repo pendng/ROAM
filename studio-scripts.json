@@ -1,0 +1,301 @@
+{
+  "placeId": "116691131614715",
+  "version": 126,
+  "scripts": [
+    {
+      "path": [
+        "ReplicatedStorage",
+        "RoamAvatarSnapshot"
+      ],
+      "class": "ModuleScript",
+      "size": 1900,
+      "file": "src/ReplicatedStorage/RoamAvatarSnapshot.luau"
+    },
+    {
+      "path": [
+        "ReplicatedStorage",
+        "RoamClockSettings"
+      ],
+      "class": "ModuleScript",
+      "size": 2330,
+      "file": "src/ReplicatedStorage/RoamClockSettings.luau"
+    },
+    {
+      "path": [
+        "ReplicatedStorage",
+        "RoamFieldNotes"
+      ],
+      "class": "ModuleScript",
+      "size": 1866,
+      "file": "src/ReplicatedStorage/RoamFieldNotes.luau"
+    },
+    {
+      "path": [
+        "ReplicatedStorage",
+        "RoamPedestrianRig"
+      ],
+      "class": "ModuleScript",
+      "size": 11562,
+      "file": "src/ReplicatedStorage/RoamPedestrianRig.luau"
+    },
+    {
+      "path": [
+        "ReplicatedStorage",
+        "RoamPedestrianRoutes"
+      ],
+      "class": "ModuleScript",
+      "size": 9843,
+      "file": "src/ReplicatedStorage/RoamPedestrianRoutes.luau"
+    },
+    {
+      "path": [
+        "ReplicatedStorage",
+        "RoamStreetMotion"
+      ],
+      "class": "ModuleScript",
+      "size": 11148,
+      "file": "src/ReplicatedStorage/RoamStreetMotion.luau"
+    },
+    {
+      "enabled": false,
+      "path": [
+        "ServerScriptService",
+        "RoamGameServer"
+      ],
+      "class": "Script",
+      "context": "Legacy",
+      "size": 5288,
+      "file": "legacy/ServerScriptService/RoamGameServer.server.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "ServerScriptService",
+        "RoamInteractionStations"
+      ],
+      "class": "Script",
+      "context": "Legacy",
+      "size": 2626,
+      "file": "src/ServerScriptService/RoamInteractionStations.server.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "ServerScriptService",
+        "RoamPhoneGrip"
+      ],
+      "class": "Script",
+      "context": "Legacy",
+      "size": 3001,
+      "file": "src/ServerScriptService/RoamPhoneGrip.server.luau"
+    },
+    {
+      "path": [
+        "ServerScriptService",
+        "RoamPostArchive"
+      ],
+      "class": "ModuleScript",
+      "size": 5969,
+      "file": "src/ServerScriptService/RoamPostArchive.luau"
+    },
+    {
+      "path": [
+        "ServerScriptService",
+        "RoamSceneCapture"
+      ],
+      "class": "ModuleScript",
+      "size": 3689,
+      "file": "src/ServerScriptService/RoamSceneCapture.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "ServerScriptService",
+        "RoamSprintServer"
+      ],
+      "class": "Script",
+      "context": "Legacy",
+      "size": 1925,
+      "file": "src/ServerScriptService/RoamSprintServer.server.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "ServerScriptService",
+        "RoamWorldServer"
+      ],
+      "class": "Script",
+      "context": "Legacy",
+      "size": 46176,
+      "file": "src/ServerScriptService/RoamWorldServer.server.luau"
+    },
+    {
+      "enabled": false,
+      "path": [
+        "StarterPack",
+        "RoamPhone",
+        "PhoneController"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 12163,
+      "file": "legacy/StarterPack/RoamPhone/PhoneController.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPack",
+        "RoamPhone",
+        "PhoneControllerV2"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 84207,
+      "file": "src/StarterPack/RoamPhone/PhoneControllerV2.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "RoamCoast"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 3955,
+      "file": "src/StarterPlayer/StarterPlayerScripts/RoamCoast.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "RoamDaylight"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 1149,
+      "file": "src/StarterPlayer/StarterPlayerScripts/RoamDaylight.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "RoamEnvironmentAudio"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 3921,
+      "file": "src/StarterPlayer/StarterPlayerScripts/RoamEnvironmentAudio.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "RoamGPS"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 8616,
+      "file": "src/StarterPlayer/StarterPlayerScripts/RoamGPS.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "RoamPedestrians"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 3594,
+      "file": "src/StarterPlayer/StarterPlayerScripts/RoamPedestrians.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "RoamPhoneHoldView"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 1778,
+      "file": "src/StarterPlayer/StarterPlayerScripts/RoamPhoneHoldView.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "RoamRestMenu"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 2511,
+      "file": "src/StarterPlayer/StarterPlayerScripts/RoamRestMenu.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "RoamSprint"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 2623,
+      "file": "src/StarterPlayer/StarterPlayerScripts/RoamSprint.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "RoamStatus"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 4226,
+      "file": "src/StarterPlayer/StarterPlayerScripts/RoamStatus.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "RoamStudioFill"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 801,
+      "file": "src/StarterPlayer/StarterPlayerScripts/RoamStudioFill.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "RoamSubsurface"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 3947,
+      "file": "src/StarterPlayer/StarterPlayerScripts/RoamSubsurface.client.luau"
+    },
+    {
+      "enabled": true,
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "RoamTutorial"
+      ],
+      "class": "LocalScript",
+      "context": "Legacy",
+      "size": 3696,
+      "file": "src/StarterPlayer/StarterPlayerScripts/RoamTutorial.client.luau"
+    }
+  ]
+}
