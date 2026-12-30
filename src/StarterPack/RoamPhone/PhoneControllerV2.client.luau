@@ -156,21 +156,50 @@ remote.OnClientEvent:Connect(function(event,number,key)
  local ticket=photo.pending[number]
  if event=="PhotoSaved" and ticket then ticket.key=key;photo.finish(ticket) end
 end)
+-- CaptureScreenshot returns the temporary image used by the gallery. Let a
+-- complete frame render without the HUD before asking for those pixels.
+function photo.restore(ticket)
+ if photo.capturing~=ticket then return end
+ photo.capturing=nil
+ for _,layer in ticket.layers do
+  if layer.Parent then layer.Enabled=true end
+ end
+ if ticket.after and photo.ui then task.defer(ticket.after) end
+end
 function photo.frame(cam)
  photo.sequence+=1
- local ticket={number=photo.sequence}
+ local ticket={number=photo.sequence,layers={}}
+ photo.capturing=ticket
+ for _,layer in p.PlayerGui:GetChildren() do
+  if layer:IsA("ScreenGui") and layer.Enabled and layer.Name:sub(1,4)=="Roam" then
+   table.insert(ticket.layers,layer)
+   layer.Enabled=false
+  end
+ end
+ Run.PreRender:Wait()
+ Run.PreRender:Wait()
+ if photo.capturing~=ticket then return nil end
+ if workspace.CurrentCamera~=cam or not equipped or not windowActive or menu.MenuIsOpen then
+  photo.restore(ticket)
+  return nil
+ end
  photo.pending[ticket.number]=ticket
  task.delay(10,function() photo.pending[ticket.number]=nil end)
  local size=cam.ViewportSize
  local framing={Number=ticket.number,Fov=cam.FieldOfView,Aspect=size.X/math.max(1,size.Y),Eye=cam.CFrame.Position}
- pcall(function()
+ -- A failed or unavailable device capture must never leave controls hidden.
+ task.delay(1,function() photo.restore(ticket) end)
+ local ok=pcall(function()
   game:GetService("CaptureService"):CaptureScreenshot(function(image)
-   if photo.pending[ticket.number]==ticket and type(image)=="string" and image~="" then
+   if photo.capturing~=ticket then return end
+   photo.restore(ticket)
+   if type(image)=="string" and image~="" then
     ticket.image=image
     photo.finish(ticket)
    end
   end)
  end)
+ if not ok then photo.restore(ticket) end
  return framing
 end
 local function cameraLook()
@@ -852,7 +881,7 @@ end
 function photo.take(free)
  if menu.MenuIsOpen or not windowActive or not equipped or (opened and page~="Camera") or UIS:GetFocusedTextBox() then return end
  local cam=workspace.CurrentCamera
- if not cam or os.clock()-photo.last<.52 then return end
+ if not cam or photo.capturing or os.clock()-photo.last<.52 then return end
  local area=p:GetAttribute("CurrentInterior") or ""
  local field=area~="" and area~="home" and info(area)
  local target=field and not selfieMode and not free and aim(area)
@@ -871,8 +900,10 @@ function photo.take(free)
   return
  end
  photo.last=os.clock()
- if action=="Scene" then photo.lastScene=photo.last end
- remote:FireServer(action,location,subject,cam.CFrame.LookVector,framedWalkers(),photo.frame(cam))
+ local framing=photo.frame(cam)
+ if not framing then return end
+ if action=="Scene" then photo.lastScene=os.clock() end
+ remote:FireServer(action,location,subject,cam.CFrame.LookVector,framedWalkers(),framing)
  if photo.shutter then
   photo.shutter.BackgroundColor3=C.mint
   Tween:Create(photo.shutter,TweenInfo.new(.32),{BackgroundColor3=C.white}):Play()
@@ -919,6 +950,8 @@ function photo.startSelfie()
  return true
 end
 function photo.close()
+ if photo.capturing then photo.capturing.after=nil;photo.restore(photo.capturing) end
+ if photo.keys then photo.keys:Destroy();photo.keys=nil end
  photo.stopSelfie()
  if photo.tick then photo.tick:Disconnect();photo.tick=nil end
  if photo.ui then photo.ui:Destroy();photo.ui=nil end
@@ -974,20 +1007,48 @@ local function cameraPage()
  grid.Name="Grid";grid.Text=photo.grid and "GRID ON" or "GRID"
  local dock=plate("CameraDock",342,78)
  dock.AnchorPoint=Vector2.new(.5,1)
- local flip
- flip=button(dock,"SELFIE",10,18,97,42,function()
+ local flip,gallery
+ local function keyLabels()
+  local keyboard=UIS.PreferredInput==Enum.PreferredInput.KeyboardAndMouse
+  flip.Text=(keyboard and "F   " or "")..(selfieMode and "WORLD" or "SELFIE")
+  gallery.Text=keyboard and "G   GALLERY" or "GALLERY"
+ end
+ local function flipCamera()
   if selfieMode then photo.stopSelfie();selfieMode=false else selfieMode=photo.startSelfie() end
-  flip.Text=selfieMode and "WORLD" or "SELFIE"
- end,false)
+  keyLabels()
+ end
+ local function openGallery()
+  tearDown();page="Gallery";cameraLook();render()
+ end
+ flip=button(dock,"SELFIE",10,18,97,42,flipCamera,false)
  flip.Name="Flip"
  local shoot=button(dock,"",141,9,60,60,function() photo.take(true) end,true)
  shoot.Name="Shutter";shoot.BackgroundColor3=C.white;photo.shutter=shoot
  shoot:FindFirstChildOfClass("UICorner").CornerRadius=UDim.new(1,0)
  outline(box(shoot,4,4,52,52,C.white,26),C.bg,2,0)
- local gallery=button(dock,"GALLERY",235,18,97,42,function()
-  tearDown();page="Gallery";cameraLook();render()
- end,false)
+ gallery=button(dock,"GALLERY",235,18,97,42,openGallery,false)
  gallery.Name="Gallery"
+ keyLabels()
+ local keys=Instance.new("InputContext")
+ keys.Name="RoamCameraShortcuts";keys.Priority=toggle.Parent.Priority+1;keys.Sink=false
+ photo.keys=keys
+ local function bind(name,key,callback)
+  local action=Instance.new("InputAction")
+  action.Name=name;action.Type=Enum.InputActionType.Bool
+  local binding=Instance.new("InputBinding")
+  binding.KeyCode=key;binding.Parent=action
+  local function invoke()
+   if photo.ui~=ui or not equipped or not opened or page~="Camera" then return end
+   if not windowActive or menu.MenuIsOpen or UIS:GetFocusedTextBox() then return end
+   if photo.capturing then photo.capturing.after=invoke;return end
+   callback()
+  end
+  action.Pressed:Connect(invoke)
+  action.Parent=keys
+ end
+ bind("FlipLens",Enum.KeyCode.F,flipCamera)
+ bind("OpenGallery",Enum.KeyCode.G,openGallery)
+ keys.Enabled=true;keys.Parent=toggle.Parent.Parent
  local tip=label(dock,"",0,-28,342,24,12,C.white,true)
  tip.TextXAlignment=Enum.TextXAlignment.Center;tip.TextStrokeTransparency=.32
  local badge=button(ui,"",0,0,318,42,function() photo.take(false) end,true)
@@ -1022,6 +1083,7 @@ local function cameraPage()
   local mode=selfieMode and "SELFIE" or ({"SD","HD","PRO"})[(p:GetAttribute("GearTier") or 0)+1]
   status.Text=string.format("ROAM   /   %s    %d%%",mode,math.ceil(p:GetAttribute("Battery") or 100))
   local desktop=UIS.PreferredInput==Enum.PreferredInput.KeyboardAndMouse
+  keyLabels()
   tip.Text=desktop and ("Q  shutter     •     Hold "..({"Ctrl","C","V"})[holdIndex].." for controls") or UIS.PreferredInput==Enum.PreferredInput.Gamepad and "X  shutter     •     Y  exit" or ""
   toast.Visible=os.clock()<(photo.untilTime or 0) and msg.Text~=""
   local target=not selfieMode and field and aim(area)
@@ -1464,6 +1526,7 @@ tearDown=function()
  accountPicker=false
  setPreview(false)
  for _,modal in {galleryModal,deleteDialog,photoViewer} do if modal then modal:Destroy() end end
+ if photo.capturing then photo.capturing.after=nil;photo.restore(photo.capturing) end
  if photo.ui then photo.close() end
  clearContent()
 end
