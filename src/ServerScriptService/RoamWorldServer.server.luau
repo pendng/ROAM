@@ -808,7 +808,28 @@ local function recover(p)
   if move(p,spawn and spawn.CFrame or streetCF()) then notice(p,"Returned to safety. Gallery unchanged.") end
  end)
 end
-remote.OnServerEvent:Connect(function(p, action, id, shot, look, visibleWalkers)
+local function framing(p,frame,origin)
+ local fov,aspect=65,298/158
+ if type(frame)=="table" then
+  if type(frame.Fov)=="number" and frame.Fov>=1 and frame.Fov<=120 then fov=frame.Fov end
+  if type(frame.Aspect)=="number" and frame.Aspect>=.25 and frame.Aspect<=5 then aspect=frame.Aspect end
+  -- Only allow the small first-person camera offset. Never accept a client camera teleport.
+  local eye=frame.Eye
+  if typeof(eye)=="Vector3" and (eye-origin).Magnitude<=1.6 and (eye-origin).Magnitude>.001 then
+   local params=RaycastParams.new()
+   params.FilterType=Enum.RaycastFilterType.Exclude
+   params.FilterDescendantsInstances={p.Character}
+   if not workspace:Raycast(origin,eye-origin,params) then origin=eye end
+  end
+ end
+ return origin,fov,aspect
+end
+local function accepted(p,frame,pose)
+ if type(frame)=="table" and type(frame.Number)=="number" and frame.Number>0 and frame.Number<1e9 then
+  remote:FireClient(p,"PhotoSaved",frame.Number,pose.FrameKey)
+ end
+end
+remote.OnServerEvent:Connect(function(p, action, id, shot, look, visibleWalkers, frame)
  if action=="Recover" then recover(p);return end
  if type(action)~="string" or type(id)~="string" or #id>32 then return end
  if action=="Guide" and profiles[p] then profiles[p].Tutorial=true;p:SetAttribute("TutorialSeen",true);return end
@@ -834,15 +855,16 @@ remote.OnServerEvent:Connect(function(p, action, id, shot, look, visibleWalkers)
   if now-(sceneCooldown[p] or -10)<3 then notice(p,"Wait a moment before saving another scene.");return end
   local cost=({5,4,3})[d.GearTier+1]
   if not canCapture(p,cost) then return end
-  local pos=head.Position;local dir=look.Unit;local area=areas[p] or "street"
-  local pose={Pos={pos.X,pos.Y,pos.Z},Dir={dir.X,dir.Y,dir.Z},Quality=d.GearTier,People=peopleInFrame(p,pos,dir,38),Walkers=pedestrianRoutes.frame(pos,dir,visibleWalkers),Scene=SceneCapture.Take(pos,dir,p.Character),Daylight=RS:GetAttribute("RoamDaylight")}
+  local pos,fov,aspect=framing(p,frame,head.Position);local dir=look.Unit;local area=areas[p] or "street"
+  local pose={Pos={pos.X,pos.Y,pos.Z},Dir={dir.X,dir.Y,dir.Z},Quality=d.GearTier,People=peopleInFrame(p,pos,dir,38),Walkers=pedestrianRoutes.frame(pos,dir,visibleWalkers),
+   FrameKey=Http:GenerateGUID(false),Fov=fov,Aspect=aspect,Scene=SceneCapture.Take(pos,dir,p.Character,fov,aspect,area=="street"),Daylight=RS:GetAttribute("RoamDaylight")}
   if area=="home" and homes[p] and homes[p].PrimaryPart then
    local o=homes[p].PrimaryPart.Position;pose.Origin={o.X,o.Y,o.Z}
   end
-  local note=Notes.match(area,pos,dir,p.Character,RS:GetAttribute("RoamDaylight"))
+  local note=Notes.match(area,head.Position,dir,p.Character,RS:GetAttribute("RoamDaylight"))
   if note and note.Downtown and not d.RegionUnlocked then note=nil end
   local draft=addDraft(p,{Kind="World",Location=area,Name=note and note.Title or "Street scene",Note=note and note.Id or nil,Photos={Shot1=pose}})
-  if draft then sceneCooldown[p]=now; finishCapture(p,d,cost);notice(p,note and (note.Title.." saved. Publish to collect.") or "Scene saved to your gallery.") end
+  if draft then accepted(p,frame,pose);sceneCooldown[p]=now; finishCapture(p,d,cost);notice(p,note and (note.Title.." saved. Publish to collect.") or "Scene saved to your gallery.") end
   return
  end
  if action=="Selfie" then
@@ -851,16 +873,19 @@ remote.OnServerEvent:Connect(function(p, action, id, shot, look, visibleWalkers)
   local cost=({6,4,3})[d.GearTier+1]
   if not canCapture(p,cost) then return end
   local pos=r.Position+r.CFrame.LookVector*7+Vector3.new(0,2.2,0)
+  local _,fov,aspect=framing(p,frame,pos)
   local dir=(head.Position-pos).Unit; local av=r.CFrame.LookVector
   selfies[p]={Pos={pos.X,pos.Y,pos.Z},Dir={dir.X,dir.Y,dir.Z},
    AvatarPos={r.Position.X,r.Position.Y,r.Position.Z},AvatarDir={av.X,av.Y,av.Z},
    Quality=d.GearTier,Appearance=AvatarSnapshot.Encode(p.Character:FindFirstChildOfClass("Humanoid")),
-   Walkers=pedestrianRoutes.frame(pos,dir,visibleWalkers),Scene=SceneCapture.Take(pos,dir,p.Character),Daylight=RS:GetAttribute("RoamDaylight"),
+   FrameKey=Http:GenerateGUID(false),Fov=fov,Aspect=aspect,
+   Walkers=pedestrianRoutes.frame(pos,dir,visibleWalkers),Scene=SceneCapture.Take(pos,dir,p.Character,fov,aspect,not areas[p]),Daylight=RS:GetAttribute("RoamDaylight"),
    Parts=cleanAvatarPose(p,shot),Location=areas[p] or "street",People=peopleInFrame(p,pos,dir,32)}
   if areas[p]=="home" and homes[p] and homes[p].PrimaryPart then
    local o=homes[p].PrimaryPart.Position; selfies[p].Origin={o.X,o.Y,o.Z}
   end
   local draft=addDraft(p,{Kind="Selfie",Location=selfies[p].Location,Name="Field selfie",Photos={Selfie=selfies[p]}})
+  if draft then accepted(p,frame,selfies[p]) end
   selfies[p]=nil
   if draft then finishCapture(p,d,cost);notice(p,"Selfie saved to your gallery.") end
   return
@@ -891,8 +916,9 @@ remote.OnServerEvent:Connect(function(p, action, id, shot, look, visibleWalkers)
   if shots[p][id][shot] then notice(p,"You already photographed this subject."); return end
   local cost=({6,4,3})[d.GearTier+1]
   if not canCapture(p,cost) then return end
-  shots[p][id][shot]={Pos={head.Position.X,head.Position.Y,head.Position.Z},Dir={look.Unit.X,look.Unit.Y,look.Unit.Z},Quality=d.GearTier,People=peopleInFrame(p,head.Position,look.Unit,({22,30,38})[d.GearTier+1]),
-   Scene=SceneCapture.Take(head.Position,look.Unit,p.Character),Daylight=RS:GetAttribute("RoamDaylight")}
+  local eye,fov,aspect=framing(p,frame,head.Position)
+  shots[p][id][shot]={Pos={eye.X,eye.Y,eye.Z},FrameKey=Http:GenerateGUID(false),Fov=fov,Aspect=aspect,Dir={look.Unit.X,look.Unit.Y,look.Unit.Z},Quality=d.GearTier,People=peopleInFrame(p,head.Position,look.Unit,({22,30,38})[d.GearTier+1]),
+   Scene=SceneCapture.Take(eye,look.Unit,p.Character,fov,aspect,false),Daylight=RS:GetAttribute("RoamDaylight")}
   if not draft then
    draft=addDraft(p,{Kind="Field",Location=id,Name=spot:GetAttribute("DisplayName") or id,Photos=shots[p][id]})
    if not draft then shots[p][id][shot]=nil;return end
@@ -902,6 +928,7 @@ remote.OnServerEvent:Connect(function(p, action, id, shot, look, visibleWalkers)
    if not fitsGallery(d) then shots[p][id][shot]=nil;notice(p,"Gallery storage full. Publish another draft first.");return end
    draftChanged(p)
   end
+  accepted(p,frame,shots[p][id][shot])
   finishCapture(p,d,cost)
   p:SetAttribute("PhotoPos_"..id.."_"..shot,head.Position)
   p:SetAttribute("PhotoDir_"..id.."_"..shot,look.Unit)

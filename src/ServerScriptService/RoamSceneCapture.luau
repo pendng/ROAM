@@ -5,10 +5,6 @@ local function num(n) return math.round(n*100)/100 end
 local function xyz(v) return {num(v.X),num(v.Y),num(v.Z)} end
 local function rgb(c) return {num(c.R),num(c.G),num(c.B)} end
 local function components(cf) local a={cf:GetComponents()};for i,v in a do a[i]=num(v) end;return a end
-local function playerPart(p)
- for _,pl in Players:GetPlayers() do if pl.Character and p:IsDescendantOf(pl.Character) then return true end end
- return false
-end
 local function describe(p)
  local d={C=components(p.CFrame),S=xyz(p.Size),Color=rgb(p.Color),Mat=p.Material.Name,T=num(p.Transparency),R=num(p.Reflectance)}
  if p:IsA("WedgePart") then d.Shape="Wedge"
@@ -17,7 +13,11 @@ local function describe(p)
  else d.Shape="Block" end
  local mesh=p:FindFirstChildOfClass("SpecialMesh")
  if mesh then d.Mesh={Type=mesh.MeshType.Name,Id=mesh.MeshId,Tex=mesh.TextureId,Scale=xyz(mesh.Scale),Offset=xyz(mesh.Offset)} end
- if p:IsA("MeshPart") and p.MeshId~="" then d.Mesh={Type="FileMesh",Id=p.MeshId,Tex=p.TextureID,Scale={1,1,1},Offset={0,0,0}} end
+ if p:IsA("MeshPart") and p.MeshId~="" then
+  local size=p.MeshSize
+  local scale=size.X>0 and size.Y>0 and size.Z>0 and p.Size/size or Vector3.one
+  d.Mesh={Type="FileMesh",Id=p.MeshId,Tex=p.TextureID,Scale=xyz(scale),Offset={0,0,0}}
+ end
  local decals={}
  for _,v in p:GetChildren() do
   if (v:IsA("Decal") or v:IsA("Texture")) and #decals<6 then
@@ -31,26 +31,61 @@ local function describe(p)
  end
  return d
 end
-function M.Take(pos,dir,character)
- local params=OverlapParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances=character and {character} or {}
- local candidates={}
- for _,v in workspace:GetPartBoundsInRadius(pos,85,params) do
-  if (v.Transparency<.85 or v:GetAttribute("SignText")) and v.Size.Magnitude>.65 and not playerPart(v) and not v:FindFirstAncestorOfClass("Tool") then
-   local q=v.CFrame:PointToObjectSpace(pos);local h=v.Size/2
-   local closest=v.CFrame:PointToWorldSpace(Vector3.new(math.clamp(q.X,-h.X,h.X),math.clamp(q.Y,-h.Y,h.Y),math.clamp(q.Z,-h.Z,h.Z)))
-   local delta=closest-pos;local dist=delta.Magnitude
-   local dot=dist>.1 and dir:Dot(delta.Unit) or 1
-   if dist<8 or dot>-.12 or v.Size.Magnitude>32 then
-    local importance=math.min(v.Size.Magnitude,30)
-    local score=dist+(1-dot)*12-importance*.35
-    if v:GetAttribute("SignText") or v.Size.Magnitude>34 then score-=14 end
-    candidates[#candidates+1]={v,score}
-   end
+-- Only the server chooses geometry. Sample the lens at shutter time, never per frame.
+function M.Take(pos,dir,character,fov,aspect,outdoors)
+ local exclude={}
+ for _,other in Players:GetPlayers() do
+  if other.Character then table.insert(exclude,other.Character) end
+ end
+ local params=OverlapParams.new()
+ params.FilterType=Enum.RaycastFilterType.Exclude
+ params.FilterDescendantsInstances=exclude
+ local cast=RaycastParams.new()
+ cast.FilterType=Enum.RaycastFilterType.Exclude
+ cast.FilterDescendantsInstances=exclude
+ local lens=CFrame.lookAt(pos,pos+dir)
+ local ty=math.tan(math.rad(fov or 65)/2)
+ local tx=ty*(aspect or 298/158)
+ local result,seen={},{}
+ local function keep(v)
+  if not v or seen[v] or v:IsA("Terrain") then return end
+  seen[v]=true
+  if (v.Transparency<.85 or v:GetAttribute("SignText")) and not v:FindFirstAncestorOfClass("Tool") then
+   table.insert(result,describe(v))
   end
  end
+ -- Reserve part of the existing budget for surfaces actually visible across the frame,
+ -- including landmarks beyond the nearby detail query.
+ for y=-3,3 do
+  for x=-6,6 do
+   local ray=lens:VectorToWorldSpace(Vector3.new(tx*x/6.5,ty*y/3.5,-1))
+   local hit=workspace:Raycast(pos,ray.Unit*(outdoors and 850 or 100),cast)
+   if hit then keep(hit.Instance) end
+  end
+ end
+ local candidates={}
+ for _,v in workspace:GetPartBoundsInRadius(pos,outdoors and 115 or 85,params) do
+  if seen[v] or v.Transparency>=.85 and not v:GetAttribute("SignText") then continue end
+  local size=v.Size.Magnitude
+  if size<.45 then continue end
+  local c=lens:PointToObjectSpace(v.Position)
+  local depth=-c.Z
+  local radius=size*.5
+  if depth+radius<=0 or math.abs(c.X)>math.max(depth,0)*tx+radius*(1+tx)
+    or math.abs(c.Y)>math.max(depth,0)*ty+radius*(1+ty) then continue end
+  local q=v.CFrame:PointToObjectSpace(pos)
+  local h=v.Size/2
+  local offset=q-Vector3.new(math.clamp(q.X,-h.X,h.X),math.clamp(q.Y,-h.Y,h.Y),math.clamp(q.Z,-h.Z,h.Z))
+  local distance=offset.Magnitude
+  local score=distance/math.clamp(size/9,.42,1.4)
+  if v:GetAttribute("SignText") or size>34 then score-=14 end
+  candidates[#candidates+1]={v,score}
+ end
  table.sort(candidates,function(a,b) return a[2]<b[2] end)
- local result={}
- for i=1,math.min(300,#candidates) do result[#result+1]=describe(candidates[i][1]) end
+ for _,entry in candidates do
+  if #result>=300 then break end
+  keep(entry[1])
+ end
  -- Terrain is not rendered by ViewportFrames. Save a coarse, bounded surface sample.
  local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Include;ray.FilterDescendantsInstances={workspace.Terrain};ray.IgnoreWater=true
  for x=-3,3 do for z=-3,3 do

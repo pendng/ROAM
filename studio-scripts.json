@@ -1,6 +1,6 @@
 {
   "placeId": "116691131614715",
-  "version": 126,
+  "version": 132,
   "scripts": [
     {
       "path": [
@@ -104,7 +104,7 @@
         "RoamSceneCapture"
       ],
       "class": "ModuleScript",
-      "size": 3689,
+      "size": 4744,
       "file": "src/ServerScriptService/RoamSceneCapture.luau"
     },
     {
@@ -126,7 +126,7 @@
       ],
       "class": "Script",
       "context": "Legacy",
-      "size": 46176,
+      "size": 47603,
       "file": "src/ServerScriptService/RoamWorldServer.server.luau"
     },
     {
@@ -150,7 +150,7 @@
       ],
       "class": "LocalScript",
       "context": "Legacy",
-      "size": 84207,
+      "size": 84386,
       "file": "src/StarterPack/RoamPhone/PhoneControllerV2.client.luau"
     },
     {
@@ -210,7 +210,7 @@
       ],
       "class": "LocalScript",
       "context": "Legacy",
-      "size": 3594,
+      "size": 3764,
       "file": "src/StarterPlayer/StarterPlayerScripts/RoamPedestrians.client.luau"
     },
     {
@@ -270,7 +270,7 @@
       ],
       "class": "LocalScript",
       "context": "Legacy",
-      "size": 801,
+      "size": 1278,
       "file": "src/StarterPlayer/StarterPlayerScripts/RoamStudioFill.client.luau"
     },
     {

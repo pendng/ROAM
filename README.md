@@ -1,12 +1,18 @@
 # ROAM / FIELD
 
-Roblox urban exploration and photography game. This source snapshot mirrors the 27 Luau scripts in Studio place `116691131614715`, version 126.
+Roblox urban exploration and photography game. This source snapshot mirrors the 27 Luau scripts in Studio place `116691131614715`, version 132.
 
 ## Where to start
 
-1. Follow [PhoneControllerV2](src/StarterPack/RoamPhone/PhoneControllerV2.client.luau#L853) from `cameraPage` to the shutter callbacks. The desktop shortcut enters through [captureNow](src/StarterPack/RoamPhone/PhoneControllerV2.client.luau#L1344).
-2. Open [RoamWorldServer](src/ServerScriptService/RoamWorldServer.server.luau#L811) at the phone action handler. Follow a shot into `addDraft`, then read [Gallery.OnServerInvoke](src/ServerScriptService/RoamWorldServer.server.luau#L710) to see the checks before publishing and the first-post reward logic.
-3. Inspect [RoamPostArchive](src/ServerScriptService/RoamPostArchive.luau#L27) for `Archive.Append`, feed pagination and deletion. [RoamSceneCapture](src/ServerScriptService/RoamSceneCapture.luau#L34) builds the scene data used in a photo.
+1. [PhoneControllerV2](src/StarterPack/RoamPhone/PhoneControllerV2.client.luau#L932) opens the full-screen viewfinder. World mode uses the player camera. The front lens follows the avatar and restores the original camera on exit. The shutter, Q and gamepad X use [PhoneControllerV2](src/StarterPack/RoamPhone/PhoneControllerV2.client.luau#L852).
+2. [RoamWorldServer](src/ServerScriptService/RoamWorldServer.server.luau#L832) validates framing and capture requests. The gallery handler checks drafts before publishing and awards first-post rewards.
+3. [RoamSceneCapture](src/ServerScriptService/RoamSceneCapture.luau#L35) samples visible surfaces and nearby details at shutter time. Saved scenes keep lens angle and aspect ratio, with defaults for older photos. [RoamPostArchive](src/ServerScriptService/RoamPostArchive.luau) handles posts, pagination and deletion.
+
+## Photo storage and performance
+
+The local camera keeps up to six recent screenshot references matched to server-approved shots. Save Original opens the Roblox Captures prompt for an available draft image. Temporary image IDs stay on that device. Other players and later sessions use a bounded 3D reconstruction, so lighting, distant scenery and moving subjects can differ.
+
+The live camera has no second scene to render. Pedestrians spawn in batches and the apartment light updates only while inside. Small decorative shadow changes are stored in the Studio place.
 
 ## Runtime relationships
 
@@ -42,6 +48,6 @@ flowchart LR
 | [StarterPlayerScripts](src/StarterPlayer/StarterPlayerScripts) | GPS, pedestrians, ambience, lighting, status and player controls |
 | [legacy](legacy) | Two scripts disabled in Studio. Keep them disabled when importing. |
 
-[studio-scripts.json](studio-scripts.json) records each original instance path, script type, enabled state where applicable, byte length and repository location. Filenames use Roblox Luau conventions. The original game code is unchanged.
+[studio-scripts.json](studio-scripts.json) records each original instance path, script type, enabled state where applicable, byte length and repository location. Filenames use Roblox Luau conventions. The exported scripts match Studio Edit.
 
 Studio holds the world geometry, UI and tool instances, attributes, assets and other non-script dependencies. This export is for code navigation and review. Running the game still requires the original place. Player records and development snapshots are excluded.

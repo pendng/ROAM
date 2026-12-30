@@ -142,11 +142,43 @@ local function inputHint()
  local desktop=UIS.PreferredInput==Enum.PreferredInput.KeyboardAndMouse
  holdHint.Text=desktop and (held and "Release to look around" or "Hold "..({"Ctrl","C","V"})[holdIndex].." to interact") or UIS.PreferredInput==Enum.PreferredInput.Gamepad and "Y   Phone      •      X   Shutter" or ""
 end
+-- Device-local images are never sent to the server. Match an async screenshot
+-- with an accepted shot, whether the callback or the server reply arrives first.
+local photo={pending={},recent={},order={},sequence=0,last=-10,hidden={},grid=false}
+function photo.finish(ticket)
+ if not ticket.key or not ticket.image then return end
+ photo.pending[ticket.number]=nil
+ photo.recent[ticket.key]=ticket.image
+ table.insert(photo.order,ticket.key)
+ if #photo.order>6 then photo.recent[table.remove(photo.order,1)]=nil end
+end
+remote.OnClientEvent:Connect(function(event,number,key)
+ local ticket=photo.pending[number]
+ if event=="PhotoSaved" and ticket then ticket.key=key;photo.finish(ticket) end
+end)
+function photo.frame(cam)
+ photo.sequence+=1
+ local ticket={number=photo.sequence}
+ photo.pending[ticket.number]=ticket
+ task.delay(10,function() photo.pending[ticket.number]=nil end)
+ local size=cam.ViewportSize
+ local framing={Number=ticket.number,Fov=cam.FieldOfView,Aspect=size.X/math.max(1,size.Y),Eye=cam.CFrame.Position}
+ pcall(function()
+  game:GetService("CaptureService"):CaptureScreenshot(function(image)
+   if photo.pending[ticket.number]==ticket and type(image)=="string" and image~="" then
+    ticket.image=image
+    photo.finish(ticket)
+   end
+  end)
+ end)
+ return framing
+end
 local function cameraLook()
  local desktop=UIS.PreferredInput==Enum.PreferredInput.KeyboardAndMouse
  local owns=equipped and opened and windowActive and not menu.MenuIsOpen
  looking=owns and desktop and not held and UIS:GetFocusedTextBox()==nil
  phone.Interactable=not looking and owns
+ if photo.back then photo.back.Modal=owns and desktop and not looking end
  if close then close.Modal=owns and desktop and not looking end
  inputHint()
  if not owns or not desktop then return end
@@ -174,6 +206,7 @@ local function openPhone(value)
  if nextOpen==opened then return end
  if nextOpen then savedBehavior=UIS.MouseBehavior;savedIcon=UIS.MouseIconEnabled end
  opened=nextOpen
+ if not opened and photo.ui then photo.close() end
  if opened then
   -- A rapid reopen can cancel the closing tween before its cleanup runs.
   if tearDown then tearDown() end
@@ -238,8 +271,6 @@ local feedOwnerId,feedOwnerName,accountPicker=p.UserId,p.Name,false
 local feedSerial=0
 local lastRequest=-10
 local selfieMode=false
-local liveSelfView,liveSelfCamera,liveSelfAvatar
-local liveWorldView,liveWorldCamera,liveAvatarPairs,livePeople=nil,nil,{},{}
 local function vec(v)
  if typeof(v)=="Vector3" then return v end
  if type(v)=="table" then return Vector3.new(tonumber(v[1]) or 0,tonumber(v[2]) or 0,tonumber(v[3]) or 0) end
@@ -288,12 +319,7 @@ local function storedPerson(model,person,view,shift)
   copy.Parent=model
  end)
 end
-local function isCharacterPart(v)
- for _,other in ipairs(Players:GetPlayers()) do
-  if other.Character and v:IsDescendantOf(other.Character) then return true end
- end
- return false
-end
+-- Exclude all character models once in the spatial query below.
 local signsByView=setmetatable({},{__mode="k"})
 local function trackSign(view,v)
  local text=v:GetAttribute("SignText")
@@ -484,18 +510,26 @@ local function riverProxy(model,pos,day,dir)
  end
 end
 local function sceneParts(pos,dir)
- local params=OverlapParams.new();params.FilterType=Enum.RaycastFilterType.Exclude
- params.FilterDescendantsInstances=p.Character and {p.Character} or {};params.MaxParts=0
+ local params=OverlapParams.new()
+ local exclude={}
+ for _,other in Players:GetPlayers() do
+  if other.Character then table.insert(exclude,other.Character) end
+ end
+ local walkers=workspace:FindFirstChild("RoamPedestrians")
+ if walkers then table.insert(exclude,walkers) end
+ params.FilterType=Enum.RaycastFilterType.Exclude
+ params.FilterDescendantsInstances=exclude
  local ok,parts=pcall(function() return workspace:GetPartBoundsInRadius(pos,150,params) end)
  if not ok then return {} end
  local ranked={}
- for _,v in ipairs(parts) do
-  if v:IsA("BasePart") and (v.Transparency<.85 or v:GetAttribute("SignText")) and not isCharacterPart(v) then
+ for i,v in ipairs(parts) do
+  if v.Parent and (v.Transparency<.85 or v:GetAttribute("SignText")) then
    local q=v.CFrame:PointToObjectSpace(pos);local h=v.Size/2
    local closest=v.CFrame:PointToWorldSpace(Vector3.new(math.clamp(q.X,-h.X,h.X),math.clamp(q.Y,-h.Y,h.Y),math.clamp(q.Z,-h.Z,h.Z)))
    local delta=closest-pos;local dist=delta.Magnitude
+   local size=v.Size.Magnitude
    local dot=dist>.01 and dir:Dot(delta.Unit) or 1
-   if (dist<12 or dot>-.15) and (dist<35 or v.Size.Magnitude>1.1) then
+   if (dist<12 or dot>-.15) and (dist<35 or size>1.1) then
     table.insert(ranked,{v,dist+(1-dot)*14})
    end
   end
@@ -540,16 +574,31 @@ local function buildScene(model,descriptors,view)
  end
 end
 local function renderPose(parent,record,pose,x,y,w,h)
- local ratio=298/158
+ local ratio=pose.Aspect or 298/158
  if w/h>ratio then local width=math.floor(h*ratio);x+=(w-width)/2;w=width
  elseif h>w/ratio then local height=math.floor(w/ratio);y+=(h-height)/2;h=height end
+ local image=pose.FrameKey and photo.recent[pose.FrameKey]
+ if image and (not record.OwnerId or record.OwnerId==p.UserId) then
+  local holder=box(parent,x,y,w,h,C.bg,8)
+  local still=Instance.new("ImageLabel")
+  still.Name="LocalCapture";still.Image=image;still.Size=UDim2.fromScale(1,1)
+  still.BackgroundTransparency=1;still.ScaleType=Enum.ScaleType.Fit;still.Parent=holder;round(still,8)
+  task.delay(3,function()
+   if holder.Parent and still.Parent and not still.IsLoaded then
+    photo.recent[pose.FrameKey]=nil
+    still:Destroy()
+    renderPose(holder,record,pose,0,0,w,h)
+   end
+  end)
+  return holder
+ end
  local view=Instance.new("ViewportFrame"); view.BorderSizePixel=0; view.BackgroundColor3=game:GetService("Lighting").ClockTime>6 and game:GetService("Lighting").ClockTime<18 and Color3.fromRGB(126,163,192) or Color3.fromRGB(28,39,60)
  view.Position=UDim2.fromOffset(x,y); view.Size=UDim2.fromOffset(w,h); view.Parent=parent; round(view,8)
  view.Ambient=Color3.fromRGB(195,203,211); view.LightColor=Color3.fromRGB(255,222,190); view.LightDirection=Vector3.new(-1,-2,-1)
  if pose.Daylight~=nil then view.BackgroundColor3=pose.Daylight and Color3.fromRGB(130,168,192) or Color3.fromRGB(28,39,60) end
  if record.Location=="sewer" then view.BackgroundColor3=Color3.fromRGB(18,19,21);view.Ambient=Color3.fromRGB(107,113,111) end
  local quality=math.clamp(tonumber(pose and pose.Quality) or tonumber(record.Quality) or 0,0,2)
- if quality==0 then
+ if quality==0 and not pose.Fov then
   view.ImageColor3=Color3.fromRGB(230,235,230)
   local rng=Random.new(79)
   for i=1,42 do
@@ -557,7 +606,7 @@ local function renderPose(parent,record,pose,x,y,w,h)
    grain.BackgroundTransparency=.76; grain.Position=UDim2.fromScale(rng:NextNumber(.01,.98),rng:NextNumber(.01,.98))
    grain.Size=UDim2.fromOffset(rng:NextInteger(1,3),rng:NextInteger(1,2)); grain.ZIndex=3; grain.Parent=view
   end
- elseif quality==1 then view.ImageColor3=Color3.fromRGB(242,248,250) end
+ elseif quality==1 and not pose.Fov then view.ImageColor3=Color3.fromRGB(242,248,250) end
  local badge=Instance.new("TextLabel"); badge.AnchorPoint=Vector2.new(1,1); badge.Position=UDim2.new(1,-3,1,-3); badge.Size=UDim2.fromOffset(38,14)
  badge.BackgroundColor3=Color3.fromRGB(16,26,31); badge.BackgroundTransparency=.15; badge.TextColor3=C.mint; badge.Font=Enum.Font.GothamBold; badge.TextSize=9; badge.Text=({"SD","HD","PRO"})[quality+1]; badge.ZIndex=4; badge.Parent=view
  local sceneShift=Vector3.zero
@@ -595,7 +644,7 @@ local function renderPose(parent,record,pose,x,y,w,h)
    if copy then copy.Parent=model end
   end
  end
- local cam=Instance.new("Camera"); cam.CFrame=CFrame.lookAt(pos,pos+dir); cam.FieldOfView=65; cam.Parent=view; view.CurrentCamera=cam; projectSigns(view,cam); task.defer(projectSigns,view,cam)
+ local cam=Instance.new("Camera"); cam.CFrame=CFrame.lookAt(pos,pos+dir); cam.FieldOfView=pose.Fov or 65; cam.Parent=view; view.CurrentCamera=cam; projectSigns(view,cam); task.defer(projectSigns,view,cam)
  local avatar
  if record.Kind=="Selfie" then
   local ap,ad=vec(pose.AvatarPos),vec(pose.AvatarDir)
@@ -784,71 +833,101 @@ local function spotsPage()
   end
  end
 end
-local aimLabel, captureButton
 local Notes=require(RS:WaitForChild("RoamFieldNotes"))
-local showGrid=false
-local noteBadge
-local function viewfinder(view)
- if not view then return end
- view.ClipsDescendants=true
- local function mark(x,y,w,h)
-  local f=Instance.new("Frame");f.BorderSizePixel=0;f.BackgroundColor3=C.mint;f.BackgroundTransparency=.22
-  f.Position=UDim2.new(x,0,y,0);f.Size=UDim2.fromOffset(w,h);f.ZIndex=7;f.Parent=view
- end
- mark(0,0,15,2);mark(0,0,2,15)
- local function corner(ax,ay)
-  for _,sz in ipairs({Vector2.new(15,2),Vector2.new(2,15)}) do
-   local f=Instance.new("Frame");f.BorderSizePixel=0;f.BackgroundColor3=C.mint;f.BackgroundTransparency=.22;f.ZIndex=7
-   f.AnchorPoint=Vector2.new(ax,ay);f.Position=UDim2.fromScale(ax,ay);f.Size=UDim2.fromOffset(sz.X,sz.Y);f.Parent=view
-  end
- end
- corner(1,0);corner(0,1);corner(1,1)
- local live=Instance.new("TextLabel");live.BackgroundColor3=C.bg;live.BackgroundTransparency=.22;live.BorderSizePixel=0
- live.Position=UDim2.fromOffset(8,8);live.Size=UDim2.fromOffset(47,17);live.Text="● LIVE";live.TextColor3=C.mint
- live.Font=Enum.Font.GothamBold;live.TextSize=9;live.ZIndex=8;live.Parent=view;round(live,5)
- if not selfieMode then
-  noteBadge=label(view,"",7,125,194,22,10,C.mint,true)
-  noteBadge.BackgroundColor3=C.bg;noteBadge.BackgroundTransparency=.16;noteBadge.Visible=false;noteBadge.ZIndex=9
-  round(noteBadge,6)
- else noteBadge=nil end
- local lines=box(view,0,0,0,0,C.bg)
- lines.Name="Composition";lines.Size=UDim2.fromScale(1,1);lines.BackgroundTransparency=1;lines.Visible=showGrid
- for j=1,2 do
-  for _,vertical in {false,true} do
-   local line=box(lines,0,0,1,1,C.white)
-   line.ZIndex=6;line.BackgroundTransparency=.58
-   line.Size=vertical and UDim2.new(0,1,1,0) or UDim2.new(1,0,0,1)
-   line.Position=vertical and UDim2.fromScale(j/3,0) or UDim2.fromScale(0,j/3)
-  end
- end
- local grid
- grid=button(view,showGrid and "GRID ON" or "GRID",227,7,62,24,function()
-  showGrid=not showGrid;lines.Visible=showGrid;grid.Text=showGrid and "GRID ON" or "GRID"
- end,false)
- grid.ZIndex=9;grid.TextSize=10;grid.BackgroundTransparency=.16
-end
 local function framedWalkers()
- local roster={}
- local pool=workspace:FindFirstChild("RoamPedestrians")
- for source,entry in pairs(livePeople) do
-  if pool and source.Parent==pool and entry.Copy.Parent then roster[source.Name]=true end
+ local visible={}
+ local folder=workspace:FindFirstChild("RoamPedestrians")
+ if folder then
+  for _,model in folder:GetChildren() do visible[model.Name]=true end
  end
- return roster
+ return visible
 end
-local function shutter(onFire)
- local shoot=button(content,"",136,228,42,42,onFire,true)
- shoot.Name="Shutter";shoot.BackgroundColor3=C.white
- shoot:FindFirstChildOfClass("UICorner").CornerRadius=UDim.new(1,0)
- local lens=box(shoot,3,3,36,36,C.bg,19)
- box(lens,2,2,32,32,C.white,18)
- shoot.Activated:Connect(function()
-  local flash=box(content,8,67,298,158,C.white,9);flash.BackgroundTransparency=.41;flash.ZIndex=18
-  Tween:Create(flash,TweenInfo.new(.19),{BackgroundTransparency=1}):Play()
-  game:GetService("Debris"):AddItem(flash,.21)
- end)
- label(content,"Private draft",11,232,117,32,11,C.muted,false)
- local help=label(content,"Gallery  /  Home",187,232,117,32,11,C.muted,false)
- help.TextXAlignment=Enum.TextXAlignment.Right
+function photo.message(text)
+ if photo.toast then
+  photo.toast.Text=text
+  photo.toast.Visible=text~=""
+  photo.untilTime=os.clock()+3
+ end
+end
+function photo.take(free)
+ if menu.MenuIsOpen or not windowActive or not equipped or (opened and page~="Camera") or UIS:GetFocusedTextBox() then return end
+ local cam=workspace.CurrentCamera
+ if not cam or os.clock()-photo.last<.52 then return end
+ local area=p:GetAttribute("CurrentInterior") or ""
+ local field=area~="" and area~="home" and info(area)
+ local target=field and not selfieMode and not free and aim(area)
+ local action,location,subject="Scene","scene",nil
+ if opened and selfieMode then
+  action="Selfie";location="selfie";subject=captureAvatarPose()
+ elseif target then
+  action="Capture";location=area;subject=target.Name
+ elseif not opened then return
+ elseif field and not free then
+  photo.message("Aim at a PHOTO marker or use the round shutter for a free shot.")
+  return
+ end
+ if action=="Scene" and os.clock()-(photo.lastScene or -10)<3 then
+  photo.message("Wait a moment before taking another photo.")
+  return
+ end
+ photo.last=os.clock()
+ if action=="Scene" then photo.lastScene=photo.last end
+ remote:FireServer(action,location,subject,cam.CFrame.LookVector,framedWalkers(),photo.frame(cam))
+ if photo.shutter then
+  photo.shutter.BackgroundColor3=C.mint
+  Tween:Create(photo.shutter,TweenInfo.new(.32),{BackgroundColor3=C.white}):Play()
+ end
+end
+function photo.stopSelfie()
+ local state=photo.front
+ if not state then return end
+ photo.front=nil
+ Run:UnbindFromRenderStep("RoamFrontLens")
+ if state.hum.Parent then state.hum.AutoRotate=state.rotate end
+ for part,alpha in state.parts do if part.Parent then part.LocalTransparencyModifier=alpha end end
+ if state.camera.Parent then
+  state.camera.CFrame=state.cf
+  state.camera.Focus=state.focus
+  state.camera.CameraType=state.kind
+ end
+end
+function photo.startSelfie()
+ local char=p.Character
+ local root=char and char:FindFirstChild("HumanoidRootPart")
+ local head=char and char:FindFirstChild("Head")
+ local hum=char and char:FindFirstChildOfClass("Humanoid")
+ local cam=workspace.CurrentCamera
+ if not root or not head or not hum or not cam then return false end
+ local state={camera=cam,cf=cam.CFrame,kind=cam.CameraType,focus=cam.Focus,hum=hum,rotate=hum.AutoRotate,parts={}}
+ photo.front=state
+ for _,v in char:GetDescendants() do
+  if (v:IsA("BasePart") or v:IsA("Decal")) and not v:IsDescendantOf(tool) then
+   state.parts[v]=v.LocalTransparencyModifier
+   v.LocalTransparencyModifier=0
+  end
+ end
+ hum.AutoRotate=false
+ cam.CameraType=Enum.CameraType.Scriptable
+ local function update()
+  if not root.Parent or not head.Parent or workspace.CurrentCamera~=cam then photo.stopSelfie();return end
+  local eye=root.Position+root.CFrame.LookVector*7+Vector3.new(0,2.2,0)
+  cam.CFrame=CFrame.lookAt(eye,head.Position)
+  cam.Focus=CFrame.new(head.Position)
+ end
+ update()
+ Run:BindToRenderStep("RoamFrontLens",Enum.RenderPriority.Camera.Value+1,update)
+ return true
+end
+function photo.close()
+ photo.stopSelfie()
+ if photo.tick then photo.tick:Disconnect();photo.tick=nil end
+ if photo.ui then photo.ui:Destroy();photo.ui=nil end
+ for screenGui in photo.hidden do if screenGui.Parent then screenGui.Enabled=true end end
+ table.clear(photo.hidden)
+ photo.toast=nil;photo.shutter=nil;photo.back=nil
+ selfieMode=false
+ phone.Visible=opened
+ quick.Visible=equipped and not opened
 end
 local function cameraPage()
  if (p:GetAttribute("Battery") or 100)<=0 then
@@ -856,58 +935,112 @@ local function cameraPage()
   button(content,"GPS TO STUDIO",10,65,286,38,function() RS.RoamRemotes.SelectGPS:FireServer("home");openPhone(false) end,true)
   return
  end
- local area=p:GetAttribute("CurrentInterior") or ""
- if area~="" and area~="home" and info(area) then selected=area end
- local id=selected
- local quality=({"SD","HD","PRO"})[(p:GetAttribute("GearTier") or 0)+1] or "SD"
- label(content,"CAMERA   /   "..quality,9,0,140,25,13,C.white,true)
- local hint=UIS.PreferredInput==Enum.PreferredInput.KeyboardAndMouse and "Q   /   SHUTTER" or UIS.TouchEnabled and "DRAG TO LOOK" or "RIGHT STICK"
- label(content,hint,150,0,156,25,11,C.mint,true).TextXAlignment=Enum.TextXAlignment.Right
- button(content,"WORLD",8,29,145,30,function() selfieMode=false;render() end,not selfieMode)
- button(content,"SELFIE",159,29,147,30,function() selfieMode=true;render() end,selfieMode)
- if selfieMode then
-  local char=p.Character;local root=char and char:FindFirstChild("HumanoidRootPart");local head=char and char:FindFirstChild("Head")
-  if root and head then
-   local pos=root.Position+root.CFrame.LookVector*7+Vector3.new(0,2.2,0)
-   liveSelfView,liveSelfCamera,liveSelfAvatar=renderPose(content,{Kind="Selfie",Location=area~="" and area or "street"},
-    {Pos=pos,Dir=(head.Position-pos).Unit,AvatarPos=root.Position,AvatarDir=root.CFrame.LookVector,Quality=p:GetAttribute("GearTier") or 0},8,67,298,158)
-   liveAvatarPairs=pairParts(char,liveSelfAvatar);viewfinder(liveSelfView)
-  else label(content,"Loading avatar…",10,67,294,158,12,C.muted,false) end
-  shutter(function() remote:FireServer("Selfie","selfie",captureAvatarPose(),nil,framedWalkers()) end)
-  label(content,"SELFIE VIEW",10,278,294,23,11,C.mint,true)
-  local hint=label(content,"Turn to frame your background. Capture saves your avatar's pose for the feed.",10,304,294,53,11,C.muted,false)
-  hint.TextWrapped=true;hint.TextYAlignment=Enum.TextYAlignment.Top
-  return
+ if photo.ui then return end
+ local ui=Instance.new("ScreenGui")
+ ui.Name="RoamViewfinder";ui.DisplayOrder=40;ui.IgnoreGuiInset=true;ui.ResetOnSpawn=true
+ ui.Parent=p.PlayerGui;photo.ui=ui
+ phone.Visible=false;quick.Visible=false
+ for _,name in {"RoamStatus","RoamSprint","RoamGPSDisplay","RoamFieldGuide"} do
+  local other=p.PlayerGui:FindFirstChild(name)
+  if other and other.Enabled then photo.hidden[other]=true;other.Enabled=false end
  end
- local cam=workspace.CurrentCamera
- if cam then
-  liveWorldView,liveWorldCamera=renderPose(content,{Kind="World",Location=area~="" and area or "street"},
-   {Pos=cam.CFrame.Position,Dir=cam.CFrame.LookVector,Quality=p:GetAttribute("GearTier") or 0},8,67,298,158)
-  viewfinder(liveWorldView)
- end
- shutter(function()
-  local c=workspace.CurrentCamera
-  if c then remote:FireServer("Scene","scene",nil,c.CFrame.LookVector,framedWalkers()) end
- end)
- if area~="" and area~="home" and info(area) then
-  local captured=count(area)
-  local progress=label(content,display(area).."  ·  "..captured.." captured",10,273,294,20,11,C.mint,true)
-  progress.TextTruncate=Enum.TextTruncate.AtEnd
-  for i=1,(area=="sewer" and 4 or 3) do
-   local shot="Shot"..i;local taken=p:GetAttribute("Shot_"..area.."_"..shot)==true
-   label(content,(taken and "✓  " or "○  ")..targetLabel(area,shot)..(area=="sewer" and (i==1 and "  •  Required" or i==4 and "  •  Bonus" or "  •  Pick one") or ""),10,292+(i-1)*13,294,13,10,taken and C.mint or C.muted,false)
+ local lines=box(ui,0,0,0,0,C.bg)
+ lines.Name="Composition";lines.Size=UDim2.fromScale(1,1);lines.BackgroundTransparency=1;lines.Visible=photo.grid
+ for j=1,2 do
+  for _,vertical in {false,true} do
+   local line=box(lines,0,0,1,1,C.white)
+   line.BackgroundTransparency=.63
+   line.Size=vertical and UDim2.new(0,1,1,0) or UDim2.new(1,0,0,1)
+   line.Position=vertical and UDim2.fromScale(j/3,0) or UDim2.fromScale(0,j/3)
   end
-  aimLabel=label(content,"",10,344,294,16,10,C.amber,true);aimLabel.TextTruncate=Enum.TextTruncate.AtEnd
-  captureButton=button(content,"CAPTURE AIMED SUBJECT",8,360,298,30,function()
-   local t=aim(area);local c=workspace.CurrentCamera
-   if t and c then remote:FireServer("Capture",area,t.Name,c.CFrame.LookVector)
-   else notice.Text="Aim at a PHOTO marker first." end
-  end,true);captureButton.TextSize=9
- else
-  label(content,"WORLD VIEW",10,278,294,23,12,C.mint,true)
-  local hint=label(content,"Save a private draft, then publish from Gallery. Find optional photo clues in Gallery → Notes.",10,302,294,56,11,C.muted,false)
-  hint.TextWrapped=true;hint.TextYAlignment=Enum.TextYAlignment.Top
  end
+ local function plate(name,width,height)
+  local frame=box(ui,0,0,width,height,C.bg,16)
+  frame.Name=name;frame.BackgroundTransparency=.12
+  frame.AnchorPoint=Vector2.new(.5,0)
+  outline(frame,C.white,1,.83)
+  return frame
+ end
+ local top=plate("Controls",342,48)
+ local back=button(top,"‹  PHONE",6,6,82,36,function() switch("Home") end,false)
+ back.Name="Back";photo.back=back
+ local status=label(top,"",90,6,162,36,12,C.mint,true)
+ status.TextXAlignment=Enum.TextXAlignment.Center
+ local grid
+ grid=button(top,"GRID",254,6,82,36,function()
+  photo.grid=not photo.grid;lines.Visible=photo.grid
+  grid.Text=photo.grid and "GRID ON" or "GRID"
+ end,false)
+ grid.Name="Grid";grid.Text=photo.grid and "GRID ON" or "GRID"
+ local dock=plate("CameraDock",342,78)
+ dock.AnchorPoint=Vector2.new(.5,1)
+ local flip
+ flip=button(dock,"SELFIE",10,18,97,42,function()
+  if selfieMode then photo.stopSelfie();selfieMode=false else selfieMode=photo.startSelfie() end
+  flip.Text=selfieMode and "WORLD" or "SELFIE"
+ end,false)
+ flip.Name="Flip"
+ local shoot=button(dock,"",141,9,60,60,function() photo.take(true) end,true)
+ shoot.Name="Shutter";shoot.BackgroundColor3=C.white;photo.shutter=shoot
+ shoot:FindFirstChildOfClass("UICorner").CornerRadius=UDim.new(1,0)
+ outline(box(shoot,4,4,52,52,C.white,26),C.bg,2,0)
+ local gallery=button(dock,"GALLERY",235,18,97,42,function()
+  tearDown();page="Gallery";cameraLook();render()
+ end,false)
+ gallery.Name="Gallery"
+ local tip=label(dock,"",0,-28,342,24,12,C.white,true)
+ tip.TextXAlignment=Enum.TextXAlignment.Center;tip.TextStrokeTransparency=.32
+ local badge=button(ui,"",0,0,318,42,function() photo.take(false) end,true)
+ badge.Name="Subject";badge.AnchorPoint=Vector2.new(.5,1);badge.Visible=false
+ local toast=plate("Feedback",342,43)
+ local msg=label(toast,"",10,0,322,43,12,C.white,true)
+ msg.TextXAlignment=Enum.TextXAlignment.Center;msg.TextWrapped=true;toast.Visible=false
+ photo.toast=msg
+ local function fit()
+  local size=ui.AbsoluteSize
+  local scale=math.clamp(math.min((size.X-24)/342,size.Y/480),.72,1.12)
+  local short=size.Y<525
+  for _,item in {top,dock,badge,toast} do
+   local sc=item:FindFirstChildOfClass("UIScale") or Instance.new("UIScale")
+   sc.Scale=scale;sc.Parent=item
+  end
+  local y=size.X<790 and 61 or 40
+  top.Position=UDim2.new(.5,0,0,y)
+  toast.Position=UDim2.new(.5,0,0,y+56*scale)
+  local bottom=short and 53 or 82
+  dock.Position=UDim2.new(.5,0,1,-bottom)
+  badge.Position=UDim2.new(.5,0,1,-bottom-110*scale)
+ end
+ ui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit);fit()
+ cameraLook()
+ local elapsed=1
+ photo.tick=Run.Heartbeat:Connect(function(dt)
+  elapsed+=dt;if elapsed<.2 then return end;elapsed=0
+  local cam=workspace.CurrentCamera;if not cam then return end
+  local area=p:GetAttribute("CurrentInterior") or ""
+  local field=area~="" and area~="home" and info(area)
+  local mode=selfieMode and "SELFIE" or ({"SD","HD","PRO"})[(p:GetAttribute("GearTier") or 0)+1]
+  status.Text=string.format("ROAM   /   %s    %d%%",mode,math.ceil(p:GetAttribute("Battery") or 100))
+  local desktop=UIS.PreferredInput==Enum.PreferredInput.KeyboardAndMouse
+  tip.Text=desktop and ("Q  shutter     •     Hold "..({"Ctrl","C","V"})[holdIndex].." for controls") or UIS.PreferredInput==Enum.PreferredInput.Gamepad and "X  shutter     •     Y  exit" or ""
+  toast.Visible=os.clock()<(photo.untilTime or 0) and msg.Text~=""
+  local target=not selfieMode and field and aim(area)
+  badge.Visible=false
+  if target then
+   local done=p:GetAttribute("Shot_"..area.."_"..target.Name)
+   badge.Text=(done and "✓  " or "CAPTURE   /   ")..(target:GetAttribute("Label") or target.Name)
+   badge.Visible=true;badge.Interactable=not done
+  elseif not selfieMode and field then
+   tip.Text=display(area).."    •    "..count(area).." captured    /    Aim at a PHOTO marker"
+  elseif not selfieMode then
+   local note=Notes.match(area~="" and area or "street",cam.CFrame.Position,cam.CFrame.LookVector,p.Character,RS:GetAttribute("RoamDaylight"))
+   if note and (not note.Downtown or p:GetAttribute("RegionUnlocked")) then
+    badge.Text=(p:GetAttribute("Note_"..note.Id) and "✓  " or "+  ")..note.Title
+    badge.Interactable=true;badge.Visible=true
+   end
+  end
+ end)
+ if UIS.PreferredInput==Enum.PreferredInput.Gamepad then menu.SelectedObject=shoot end
 end
 local function feedPage()
  if accountPicker then
@@ -1029,12 +1162,34 @@ local function openDraft(id)
   shade.BackgroundTransparency=.3;shade.Active=true;shade.Parent=overlay
   local panel=box(shade,0,0,470,366,C.panel,16);panel.AnchorPoint=Vector2.new(.5,.5);panel.Position=UDim2.fromScale(.5,.5)
   fitOverlay(panel,470,366)
-  label(panel,record.Name or "Photo draft",12,4,360,28,15,C.white,true)
+  local draftTitle=label(panel,record.Name or "Photo draft",12,4,258,28,15,C.white,true)
+  draftTitle.TextTruncate=Enum.TextTruncate.AtEnd
   button(panel,"×",429,5,30,27,function() overlay:Destroy() end,false).Modal=false
   local k,view=1,nil
+  local saving=false
+  local export
+  export=button(panel,"SAVE ORIGINAL",274,5,145,27,function()
+   local pose=poses[k]
+   local image=pose and pose.FrameKey and photo.recent[pose.FrameKey]
+   if saving or not image then return end
+   saving=true;export.Text="SAVING…"
+   local ok=pcall(function()
+    game:GetService("CaptureService"):PromptSaveCapturesToGallery({image},function(result)
+     saving=false
+     if export.Parent and poses[k]==pose then
+      export.Text=(result and result[image]) and "SAVED TO CAPTURES" or "SAVE ORIGINAL"
+     end
+    end)
+   end)
+   if not ok then saving=false;export.Text="SAVE UNAVAILABLE" end
+  end,false)
+  export.Name="SaveOriginal";export.TextSize=10;export.TextColor3=C.mint
   local function show()
    if view then view:Destroy();view=nil end
-   if poses[k] then view=renderPose(panel,record,poses[k],10,37,450,213) end
+   local pose=poses[k]
+   export.Visible=pose~=nil and pose.FrameKey~=nil and photo.recent[pose.FrameKey]~=nil
+   export.Text="SAVE ORIGINAL"
+   if pose then view=renderPose(panel,record,pose,10,37,450,213) end
   end
   show()
   if #poses>1 then button(panel,"NEXT PHOTO",343,254,117,26,function() k=k%#poses+1;show() end,false).TextSize=10 end
@@ -1077,7 +1232,7 @@ local function thumbnail(row,id)
   if not pose then return end
   local v=renderPose(row,record,pose,5,4,60,41)
   if v then
-   for _,o in v:GetChildren() do if o:IsA("GuiObject") then o.Visible=false end end
+   for _,o in v:GetChildren() do if o:IsA("GuiObject") and o.Name~="LocalCapture" then o.Visible=false end end
    v.Active=false
   end
  end
@@ -1309,17 +1464,21 @@ tearDown=function()
  accountPicker=false
  setPreview(false)
  for _,modal in {galleryModal,deleteDialog,photoViewer} do if modal then modal:Destroy() end end
- clearContent();liveSelfView=nil;liveSelfAvatar=nil;liveAvatarPairs={};livePeople={};liveWorldView=nil;liveWorldCamera=nil;liveSelfCamera=nil
+ if photo.ui then photo.close() end
+ clearContent()
 end
 render=function()
  if not opened then return end
- setPreview(page=="Camera")
+ local shooting=page=="Camera" and (p:GetAttribute("Battery") or 100)>0
+ if photo.ui and not shooting then photo.close() end
+ setPreview(shooting)
+ if shooting and photo.ui then return end
  if page~=previousApp then
   previousApp=page
   content.Position=UDim2.fromOffset(10,106)
   Tween:Create(content,TweenInfo.new(.16,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),{Position=UDim2.fromOffset(10,91)}):Play()
  end
- clearContent(); aimLabel=nil; captureButton=nil; liveSelfView=nil; liveSelfCamera=nil; liveSelfAvatar=nil; liveWorldView=nil; liveWorldCamera=nil; liveAvatarPairs={}; livePeople={}
+ clearContent()
  refreshStatus()
  notice.Text=p:GetAttribute("PhoneNotice") or "Explore a location to begin."
  for _,v in ipairs(nav:GetChildren()) do v:Destroy() end
@@ -1334,7 +1493,7 @@ render=function()
  box(key,52,25,116,5,C.white,3).Name="HomeIndicator"
  if page=="Home" then homePage() elseif page=="Journal" then journalPage() elseif page=="Device" then devicePage()
  elseif page=="Spots" then spotsPage() elseif page=="Camera" then cameraPage() elseif page=="Gallery" then galleryPage() else feedPage() end
- if UIS.PreferredInput==Enum.PreferredInput.Gamepad and not (galleryModal or deleteDialog or photoViewer) then
+ if UIS.PreferredInput==Enum.PreferredInput.Gamepad and not photo.ui and not (galleryModal or deleteDialog or photoViewer) then
   menu.SelectedObject=content:FindFirstChildWhichIsA("TextButton",true) or key
  end
 end
@@ -1342,19 +1501,7 @@ local captureAction=toggle.Parent:WaitForChild("CapturePhoto")
 local quickCapture=button(gui,"",0,0,260,38,function() end,true)
 quickCapture.AnchorPoint=Vector2.new(.5,1); quickCapture.Position=UDim2.new(.5,0,.88,0); quickCapture.Visible=false
 local function captureNow()
- if menu.MenuIsOpen or not windowActive or not equipped or (opened and page~="Camera") or UIS:GetFocusedTextBox() then return end
- local area=p:GetAttribute("CurrentInterior") or ""
- if opened and selfieMode then
-  remote:FireServer("Selfie","selfie",captureAvatarPose(),nil,framedWalkers())
-  return
- end
- local cam=workspace.CurrentCamera
- if not cam then return end
- local field=area~="" and area~="home" and info(area)
- local t=field and aim(area)
- if t then remote:FireServer("Capture",area,t.Name,cam.CFrame.LookVector)
- elseif opened and not field then remote:FireServer("Scene","scene",nil,cam.CFrame.LookVector,framedWalkers())
- elseif opened then notice.Text="Aim at a PHOTO marker, or tap the shutter for a free shot." end
+ photo.take(false)
 end
 UIS.InputBegan:Connect(function(input,processed)
  if not opened or not equipped or processed or menu.MenuIsOpen or UIS:GetFocusedTextBox() then return end
@@ -1377,7 +1524,7 @@ UIS:GetPropertyChangedSignal("PreferredInput"):Connect(function()
  resize();resetHold()
  if not opened then return end
  if UIS.PreferredInput==Enum.PreferredInput.Gamepad then
-  local group=photoViewer or deleteDialog or galleryModal or content
+  local group=photo.ui or photoViewer or deleteDialog or galleryModal or content
   if typeof(group)=="Instance" then menu.SelectedObject=group:FindFirstChildWhichIsA("TextButton",true) end
  elseif menu.SelectedObject and menu.SelectedObject:IsDescendantOf(gui) then menu.SelectedObject=nil end
 end)
@@ -1418,108 +1565,12 @@ Run.RenderStepped:Connect(function(dt)
   quickCapture.BackgroundColor3=taken and C.raised or C.mint
  end
 end)
-local liveTick,peopleTick=0,0
-local lastLiveView,lastLivePos,lastLiveDir,lastBuildAt=nil,nil,nil,0
-local function updatePairs(list,walker)
- for _,pair in ipairs(list or {}) do
-  local source,copy=pair[1],pair[2]
-  if source.Parent and copy.Parent then
-   copy.CFrame=source.CFrame
-   if walker and copy.Transparency~=source.Transparency then copy.Transparency=source.Transparency end
-  end
- end
-end
-local function syncPeople(view,camPos)
- local wm=view:FindFirstChildOfClass("WorldModel")
- if not wm then return end
- local seen={}
- for _,other in ipairs(Players:GetPlayers()) do
-  local c=other.Character; local root=c and c:FindFirstChild("HumanoidRootPart")
-  if other~=p and root and (root.Position-camPos).Magnitude<45 then
-   seen[other]=true
-   local entry=livePeople[other]
-   if not entry or entry.Character~=c or not entry.Copy.Parent then
-    if entry and entry.Copy then entry.Copy:Destroy() end
-    local copy=visualClone(c)
-    if copy then copy.Parent=wm; entry={Character=c,Copy=copy,Pairs=pairParts(c,copy)}; livePeople[other]=entry end
-   end
-  end
- end
- local pedestrians=workspace:FindFirstChild("RoamPedestrians")
- if pedestrians then
-  for _,c in pedestrians:GetChildren() do
-   local root=c.PrimaryPart
-   if root and (root.Position-camPos).Magnitude<48 then
-    seen[c]=true
-    local entry=livePeople[c]
-    if not entry or not entry.Copy.Parent then
-     local copy=c:Clone()
-     copy.Parent=wm;entry={Character=c,Copy=copy,Walker=true,Pairs=pairParts(c,copy)};livePeople[c]=entry
-    end
-
-   end
-  end
- end
- for other,entry in pairs(livePeople) do
-  if not seen[other] then entry.Copy:Destroy(); livePeople[other]=nil end
- end
-end
-Run.RenderStepped:Connect(function(dt)
- if not opened or page~="Camera" then return end
- local view=selfieMode and liveSelfView or liveWorldView
- if not view or not view.Parent then return end
- if lastLiveView~=view then lastLiveView=view; lastLivePos=nil; lastLiveDir=nil; lastBuildAt=os.clock(); livePeople={}; peopleTick=1 end
- liveTick+=dt
- local rate=p:GetAttribute("ReducedEffects") and 1/18 or 1/30
- if liveTick<rate then return end; liveTick=math.min(rate,liveTick-rate)
- local camPos
- if selfieMode and liveSelfCamera then
-  local c=p.Character; local root=c and c:FindFirstChild("HumanoidRootPart"); local head=c and c:FindFirstChild("Head")
-  if root and head then
-   camPos=root.Position+root.CFrame.LookVector*7+Vector3.new(0,2.2,0)
-   liveSelfCamera.CFrame=CFrame.lookAt(camPos,head.Position)
-   updatePairs(liveAvatarPairs)
-  end
- elseif liveWorldCamera and workspace.CurrentCamera then
-  liveWorldCamera.CFrame=workspace.CurrentCamera.CFrame; camPos=workspace.CurrentCamera.CFrame.Position
- end
- projectSigns(view,selfieMode and liveSelfCamera or liveWorldCamera)
- for _,entry in pairs(livePeople) do updatePairs(entry.Pairs,entry.Walker) end
- peopleTick+=dt
- if camPos and peopleTick>.6 then
-  peopleTick=0; syncPeople(view,camPos)
-  if noteBadge and noteBadge.Parent and not selfieMode and liveWorldCamera then
-   local area=p:GetAttribute("CurrentInterior") or ""
-   local found=Notes.match(area~="" and area or "street",camPos,liveWorldCamera.CFrame.LookVector,p.Character,RS:GetAttribute("RoamDaylight"))
-   if found and found.Downtown and not p:GetAttribute("RegionUnlocked") then found=nil end
-   noteBadge.Visible=found~=nil
-   if found then noteBadge.Text=(p:GetAttribute("Note_"..found.Id) and "  ✓  " or "  +  ")..found.Title end
-  end
-  local currentCamera=selfieMode and liveSelfCamera or liveWorldCamera
-  local direction=currentCamera and currentCamera.CFrame.LookVector
-  local moved=lastLivePos and (camPos-lastLivePos).Magnitude>16
-  local turned=lastLiveDir and direction and lastLiveDir:Dot(direction)<.65
-  if (moved or turned) and os.clock()-lastBuildAt>1.2 then
-   lastLivePos=camPos; render()
-  else lastLivePos=lastLivePos or camPos;lastLiveDir=lastLiveDir or direction end
- end
-end)
-
-local elapsed=0
-Run.RenderStepped:Connect(function(dt)
- if not opened or page~="Camera" or not aimLabel then return end
- elapsed+=dt; if elapsed<.15 then return end; elapsed=0
- local t=aim(selected)
- if (p:GetAttribute("CurrentInterior") or "")~=selected then aimLabel.Text="Enter the selected location to capture."
- elseif t then aimLabel.Text="Aiming: "..(t:GetAttribute("Label") or t.Name)
- else aimLabel.Text="Aim within "..({22,30,38})[(p:GetAttribute("GearTier") or 0)+1].." studs of a PHOTO marker." end
-end)
 local queued=false
 local lastPostCount=p:GetAttribute("PostCount") or 0
 p.AttributeChanged:Connect(function(attr)
  if attr=="Battery" then refreshStatus();if opened and page=="Camera" and (p:GetAttribute("Battery") or 0)<=1 then render() end;return end
- if attr=="PhoneNotice" then notice.Text=p:GetAttribute("PhoneNotice") or "";return end
- if attr=="NoticeSerial" then return end
+ if attr=="PhoneNotice" then notice.Text=p:GetAttribute("PhoneNotice") or "";photo.message(notice.Text);return end
+ if attr=="NoticeSerial" then if photo.ui then photo.message(p:GetAttribute("PhoneNotice") or "") end;return end
  if attr=="DraftRevision" then
   table.clear(previews);galleryCache=nil
   if opened and page=="Gallery" then render() end
@@ -1536,6 +1587,7 @@ p.AttributeChanged:Connect(function(attr)
   lastPostCount=n
  end
  if attr=="CurrentInterior" then
+  if photo.ui then photo.close() end
   local a=p:GetAttribute(attr)
   if a and a~="" and a~="home" and info(a) then selected=a end
  end
@@ -1562,4 +1614,4 @@ tool.Unequipped:Connect(function()
 end)
 toggle.Pressed:Connect(function() if equipped then openPhone(not opened) end end)
 script.Destroying:Connect(function() if life then life:Disconnect() end;if seat then seat:Disconnect() end;if opened then releaseMouse() end;tearDown();gui:Destroy() end)
-phone:GetPropertyChangedSignal("Visible"):Connect(function() quick.Visible=equipped and not phone.Visible end)
+phone:GetPropertyChangedSignal("Visible"):Connect(function() quick.Visible=equipped and not opened and not phone.Visible end)

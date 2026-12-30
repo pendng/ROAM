@@ -50,6 +50,8 @@ local function step(dt)
  local simple=player:GetAttribute("ReducedEffects")==true
  local range=simple and 126 or routes.Range
  local day=rs:GetAttribute("RoamDaylight")~=false
+ -- Stagger rig creation when a whole neighborhood enters range at once.
+ local spawned=0
  for i in routes.Routes do
   if now<(nextTick[i] or 0) then continue end
   local a=people[i]
@@ -64,6 +66,8 @@ local function step(dt)
   end
   if not a then
    if distance>range or (distance<68 and visible) then nextTick[i]=now+.21;continue end
+   if spawned>=2 then continue end
+   spawned+=1
    a=rig.make(i);a.model:SetAttribute("Role",routes.Routes[i][1]);a.born=now;people[i]=a
   end
   local delay=distance>145 and .12 or distance>78 and .061 or simple and .048 or 0
@@ -77,7 +81,7 @@ local function step(dt)
    for _,part in a.parts do part.LocalTransparencyModifier=fade end
    a.fade=fade
   end
-  a.model.Parent=folder
+  if not a.model.Parent then a.model.Parent=folder end
  end
 end
 connection=game:GetService("RunService").Heartbeat:Connect(step)
