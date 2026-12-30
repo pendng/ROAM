@@ -1,6 +1,6 @@
 {
   "placeId": "116691131614715",
-  "version": 133,
+  "version": 134,
   "scripts": [
     {
       "path": [
@@ -150,7 +150,7 @@
       ],
       "class": "LocalScript",
       "context": "Legacy",
-      "size": 86914,
+      "size": 87001,
       "file": "src/StarterPack/RoamPhone/PhoneControllerV2.client.luau"
     },
     {
@@ -294,7 +294,7 @@
       ],
       "class": "LocalScript",
       "context": "Legacy",
-      "size": 3696,
+      "size": 3694,
       "file": "src/StarterPlayer/StarterPlayerScripts/RoamTutorial.client.luau"
     }
   ]

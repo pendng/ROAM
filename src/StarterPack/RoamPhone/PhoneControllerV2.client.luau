@@ -131,7 +131,7 @@ local render,tearDown,switch
 local mouseBinding="RoamPhoneCursor"
 local close
 local looking=false
-local held=false
+local interacting=false
 local windowActive=true
 local menu=game:GetService("GuiService")
 local holdKeys={Enum.KeyCode.LeftControl,Enum.KeyCode.C,Enum.KeyCode.V}
@@ -140,7 +140,7 @@ local holdHint=label(screen,"",15,544,304,21,11,C.muted,true)
 holdHint.TextXAlignment=Enum.TextXAlignment.Center
 local function inputHint()
  local desktop=UIS.PreferredInput==Enum.PreferredInput.KeyboardAndMouse
- holdHint.Text=desktop and (held and "Release to look around" or "Hold "..({"Ctrl","C","V"})[holdIndex].." to interact") or UIS.PreferredInput==Enum.PreferredInput.Gamepad and "Y   Phone      •      X   Shutter" or ""
+ holdHint.Text=desktop and ("Tap "..({"Ctrl","C","V"})[holdIndex]..(interacting and " to look around" or " to interact")) or UIS.PreferredInput==Enum.PreferredInput.Gamepad and "Y   Phone      •      X   Shutter" or ""
 end
 -- Device-local images are never sent to the server. Match an async screenshot
 -- with an accepted shot, whether the callback or the server reply arrives first.
@@ -205,7 +205,7 @@ end
 local function cameraLook()
  local desktop=UIS.PreferredInput==Enum.PreferredInput.KeyboardAndMouse
  local owns=equipped and opened and windowActive and not menu.MenuIsOpen
- looking=owns and desktop and not held and UIS:GetFocusedTextBox()==nil
+ looking=owns and desktop and not interacting and UIS:GetFocusedTextBox()==nil
  phone.Interactable=not looking and owns
  if photo.back then photo.back.Modal=owns and desktop and not looking end
  if close then close.Modal=owns and desktop and not looking end
@@ -216,13 +216,12 @@ local function cameraLook()
 end
 local function freeMouse()
  if not opened or not windowActive or menu.MenuIsOpen then return end
- if held and not UIS:IsKeyDown(holdKeys[holdIndex]) then held=false;cameraLook() end
  if not looking and UIS.PreferredInput==Enum.PreferredInput.KeyboardAndMouse then
   UIS.MouseBehavior=Enum.MouseBehavior.Default;UIS.MouseIconEnabled=true
  end
 end
 local function releaseMouse()
- held=false;cameraLook()
+ interacting=false;cameraLook()
  Run:UnbindFromRenderStep(mouseBinding)
  if menu.SelectedObject and menu.SelectedObject:IsDescendantOf(gui) then menu.SelectedObject=nil end
  if savedBehavior then UIS.MouseBehavior=savedBehavior end
@@ -244,7 +243,7 @@ local function openPhone(value)
  end
  if phoneTween then phoneTween:Cancel() end
  if opened then
-  held=false;cameraLook();Run:UnbindFromRenderStep(mouseBinding);Run:BindToRenderStep(mouseBinding,Enum.RenderPriority.Last.Value,freeMouse)
+  interacting=false;cameraLook();Run:UnbindFromRenderStep(mouseBinding);Run:BindToRenderStep(mouseBinding,Enum.RenderPriority.Last.Value,freeMouse)
   resize();phone.Position=restingPosition+UDim2.fromOffset(0,28);phone.Visible=true
   if render then render() end
   phoneTween=Tween:Create(phone,TweenInfo.new(.2,Enum.EasingStyle.Quint,Enum.EasingDirection.Out),{Position=restingPosition})
@@ -1084,7 +1083,7 @@ local function cameraPage()
   status.Text=string.format("ROAM   /   %s    %d%%",mode,math.ceil(p:GetAttribute("Battery") or 100))
   local desktop=UIS.PreferredInput==Enum.PreferredInput.KeyboardAndMouse
   keyLabels()
-  tip.Text=desktop and ("Q  shutter     •     Hold "..({"Ctrl","C","V"})[holdIndex].." for controls") or UIS.PreferredInput==Enum.PreferredInput.Gamepad and "X  shutter     •     Y  exit" or ""
+  tip.Text=desktop and ("Q  shutter     •     Tap "..({"Ctrl","C","V"})[holdIndex]..(interacting and " to look around" or " for controls")) or UIS.PreferredInput==Enum.PreferredInput.Gamepad and "X  shutter     •     Y  exit" or ""
   toast.Visible=os.clock()<(photo.untilTime or 0) and msg.Text~=""
   local target=not selfieMode and field and aim(area)
   badge.Visible=false
@@ -1495,11 +1494,11 @@ local function devicePage()
  label(content,"@"..p.Name,9,47,286,28,15,C.mint,true)
  label(content,"RECORDING KIT",10,92,286,22,10,C.muted,true)
  label(content,"CONTROLS",10,154,286,24,10,C.muted,true)
- button(content,"Hold to interact     •     "..({"Left Ctrl","C","V"})[holdIndex],8,180,296,42,function()
+ button(content,"Toggle cursor     •     "..({"Left Ctrl","C","V"})[holdIndex],8,180,296,42,function()
   holdIndex=holdIndex%#holdKeys+1;p:SetAttribute("RoamHoldIndex",holdIndex)
-  held=false;cameraLook();render()
+  cameraLook();render()
  end,false)
- local help=label(content,"Hold your chosen key while using the phone. Release it to look around. On touch, drag outside the phone.",10,231,288,47,11,C.muted,false)
+ local help=label(content,"Tap your chosen key to use the phone. Tap it again to look around. On touch, drag outside the phone.",10,231,288,47,11,C.muted,false)
  help.TextWrapped=true
  label(content,(p:GetAttribute("GearName") or "Phone").."   /   "..({"SD","HD","PRO"})[(p:GetAttribute("GearTier") or 0)+1].."   •   Charger "..((p:GetAttribute("ChargerTier") or 0)+1),10,116,298,28,11,C.muted,true)
  button(content,"GPS TO STUDIO",6,315,148,36,function() RS.RoamRemotes.SelectGPS:FireServer("home");openPhone(false) end,false)
@@ -1567,24 +1566,25 @@ local function captureNow()
  photo.take(false)
 end
 UIS.InputBegan:Connect(function(input,processed)
- if not opened or not equipped or processed or menu.MenuIsOpen or UIS:GetFocusedTextBox() then return end
- if input.KeyCode==holdKeys[holdIndex] then held=true;cameraLook() end
+ if not opened or not equipped or not windowActive or processed or menu.MenuIsOpen or UIS:GetFocusedTextBox() then return end
+ if input.KeyCode==holdKeys[holdIndex] then
+  interacting=not interacting
+  cameraLook()
+ end
 end)
-UIS.InputEnded:Connect(function(input)
- if input.KeyCode==holdKeys[holdIndex] and held then held=false;cameraLook() end
-end)
-local function resetHold()
- held=false
+local function resetInteraction()
+ interacting=false
  if opened then cameraLook() end
 end
-UIS.WindowFocusReleased:Connect(function() windowActive=false;resetHold() end)
-UIS.WindowFocused:Connect(function() windowActive=true;resetHold() end)
-menu.MenuOpened:Connect(resetHold)
-menu.MenuClosed:Connect(function() task.defer(resetHold) end)
-UIS.TextBoxFocused:Connect(resetHold)
-UIS.TextBoxFocusReleased:Connect(function() task.defer(resetHold) end)
+UIS.WindowFocusReleased:Connect(function() windowActive=false;resetInteraction() end)
+UIS.WindowFocused:Connect(function() windowActive=true;resetInteraction() end)
+menu.MenuOpened:Connect(resetInteraction)
+menu.MenuClosed:Connect(function() task.defer(resetInteraction) end)
+-- Keep cursor mode while editing captions and after leaving the text box.
+UIS.TextBoxFocused:Connect(function() if opened then cameraLook() end end)
+UIS.TextBoxFocusReleased:Connect(function() task.defer(function() if opened then cameraLook() end end) end)
 UIS:GetPropertyChangedSignal("PreferredInput"):Connect(function()
- resize();resetHold()
+ resize();resetInteraction()
  if not opened then return end
  if UIS.PreferredInput==Enum.PreferredInput.Gamepad then
   local group=photo.ui or photoViewer or deleteDialog or galleryModal or content
@@ -1601,7 +1601,7 @@ local function trackCharacter(char)
  local h=char and char:FindFirstChildOfClass("Humanoid")
  if not h then return end
  life=h.Died:Connect(function() if opened then openPhone(false) end end)
- seat=h.Seated:Connect(resetHold)
+ seat=h.Seated:Connect(resetInteraction)
 end
 p.CharacterAdded:Connect(trackCharacter);trackCharacter(p.Character)
 game.Lighting:GetPropertyChangedSignal("ClockTime"):Connect(function()

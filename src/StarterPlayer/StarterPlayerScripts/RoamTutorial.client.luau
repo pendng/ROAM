@@ -17,7 +17,7 @@ local mint=Color3.fromRGB(86,232,197); local white=Color3.fromRGB(225,237,238)
 text("ROAM  /  FIELD GUIDE",18,12,270,29,16,mint,true)
 for i,s in ipairs({"Find a forgotten place and tell its story. Equip the phone. M opens Home or puts it away.",
  "In Spots, choose Maple Road Duplex. Start GPS and follow the arrows. Hold E at the entrance.",
- "Hold Ctrl to interact. Release to look around. In Camera, press Q at two PHOTO markers. On touch, drag outside the phone.",
+ "Tap Ctrl to interact. Tap again to look around. In Camera, Q captures PHOTO markers. F flips the lens. G opens Gallery.",
  "Tap Home, then Gallery. Choose the draft and publish. Followers unlock spots. Cash upgrades your gear.",
  "Hold E to leave. GPS TO STUDIO leads to your charger. Find bonus photo clues in Gallery → Notes."}) do
  text("0"..i,18,48+(i-1)*54,30,48,12,mint,true)

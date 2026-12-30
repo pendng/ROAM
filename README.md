@@ -1,10 +1,10 @@
 # ROAM / FIELD
 
-Roblox urban exploration and photography game. This source snapshot mirrors the 27 Luau scripts in Studio place `116691131614715`, version 133.
+Roblox urban exploration and photography game. This source snapshot mirrors the 27 Luau scripts in Studio place `116691131614715`, version 134.
 
 ## Where to start
 
-1. [PhoneControllerV2](src/StarterPack/RoamPhone/PhoneControllerV2.client.luau#L965) opens the full-screen viewfinder. F switches between World and Selfie. G opens Gallery. The shutter, Q and gamepad X use [PhoneControllerV2](src/StarterPack/RoamPhone/PhoneControllerV2.client.luau#L881). The camera hides the ROAM interface for a full frame before capturing the image and restores the previous visibility afterward.
+1. [PhoneControllerV2](src/StarterPack/RoamPhone/PhoneControllerV2.client.luau#L964) opens the full-screen viewfinder. Tap Ctrl to interact with the phone and tap it again to look around. F switches between World and Selfie. G opens Gallery. The shutter, Q and gamepad X use [PhoneControllerV2](src/StarterPack/RoamPhone/PhoneControllerV2.client.luau#L880). The camera hides the ROAM interface for a full frame before capturing the image and restores the previous visibility afterward.
 2. [RoamWorldServer](src/ServerScriptService/RoamWorldServer.server.luau#L832) validates framing and capture requests. The gallery handler checks drafts before publishing and awards first-post rewards.
 3. [RoamSceneCapture](src/ServerScriptService/RoamSceneCapture.luau#L35) samples visible surfaces and nearby details at shutter time. Saved scenes keep lens angle and aspect ratio, with defaults for older photos. [RoamPostArchive](src/ServerScriptService/RoamPostArchive.luau) handles posts, pagination and deletion.
 
